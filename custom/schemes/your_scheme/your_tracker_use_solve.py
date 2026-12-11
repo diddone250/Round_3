@@ -14,8 +14,9 @@ from core.algorithms.filters import ExtendedKalmanFilter
 from config import cfg
 from core.bus.dataflow import ShotSolution
 from core.entities.property.entity_types import EntityType, TargetType
+from custom.components.traj_solvers import tjurm_traj_solver
 
-@register_tracker("max")
+@register_tracker("max_")
 class YourTracker(Tracker):
     description = "我的方案：多板预测打分"
 
@@ -42,6 +43,9 @@ class YourTracker(Tracker):
         # 旋转状态相关的变量
         self.last_omega = 0.0
         self.last_armor_angle = None
+
+        #解算射击姿态于角度
+        self.shotSolver = tjurm_traj_solver.TjurmTrajSolver()
 
     def reset(self):
         self.last_pos = None
@@ -81,7 +85,7 @@ class YourTracker(Tracker):
         if best_armor.entity_type == EntityType.Outpost:
             radius = 0.275
             armor_gap = 2.0 * math.pi / 3.0  # 前哨站3块板，夹角120度
-            z_offset = best_armor.rel_pos[2] - 1.2 # 前哨站高低板的高度差修正(近似)
+            z_offset = 0.0
         elif best_armor.entity_type == EntityType.Hero:
             radius = 0.23
             armor_gap = math.pi / 2.0        # 英雄4块板，夹角90度
@@ -132,6 +136,10 @@ class YourTracker(Tracker):
         F = np.block([[I_piece, I_piece * dt], [zeroI, I_piece]])
         H = np.concatenate((I_piece, zeroI), axis=1)
 
+        # 匀速模型的 Q（离散白噪声加速度模型）：位置-速度必须耦合
+        Q_cv = np.block([[I_piece * (dt**3 / 3.0), I_piece * (dt * dt / 2.0)],
+                            [I_piece * (dt * dt / 2.0), I_piece * dt]]) * self.Q
+        
         self.ekf.predict(F=F, Q=self.Q)
         
         # 位置突变极大时的宽容重置（不清空速度，保留平移惯性）
@@ -167,6 +175,7 @@ class YourTracker(Tracker):
 
         best_score = -2.0
         best_aim_pos = None
+        preds = []
 
         # 遍历这3个候选板的未来位置，打分
         for angle in candidate_angles:
@@ -176,6 +185,7 @@ class YourTracker(Tracker):
                 radius * math.sin(angle),
                 z_offset
             ])
+            preds.append(future_armor_pos)
             # 算出这块板未来的法向量（朝向）
             future_normal = np.array([math.cos(angle), math.sin(angle), 0.0])
             
@@ -191,13 +201,7 @@ class YourTracker(Tracker):
                 best_aim_pos = future_armor_pos
 
         #云台解算 (基于选出的最佳未来板)
-        d = best_aim_pos - muzzle_G
-        delay = np.linalg.norm(d) / self.bullet_speed
-        dx, dy, dz = d
-        
-        # 加上重力下坠补偿
-        yaw = math.atan2(dy, dx)
-        pitch = math.atan2(dz + 0.5 * 9.8 * (delay**2), math.hypot(dx, dy))
+        yaw,pitch,fly_time = self.shotSolver.solve_aim(best_aim_pos,self_state)
 
         #云台平滑与前馈
         if self.history_pitch == 0.0 and self.history_yaw == 0.0:
@@ -254,7 +258,7 @@ class YourTracker(Tracker):
         pred = Prediction(
             target_type=tt,
             center=future_center,
-            armors=[best_aim_pos],
+            armors=preds,
             timestamp=current_time,
             is_tracking=True
         )

@@ -4,7 +4,7 @@ sim:
   # 观测/预测的表达系：G = 相对自车底盘（自车运动混在观测里），W = 绝对世界。只差一次平移。
   frame: G
   sim_fps: 200
-  sensor_fps: 50
+  sensor_fps: 10
   world_scale: 100.0
   # 像素噪声（px）。默认 0 = 理想观测，便于开发与自检可复现；
   # 做贴近真实检测器的评测时建议开 0.3~0.5。
@@ -64,7 +64,7 @@ sim:
   # dt 的钳制不在这一层 —— 观测时间戳都在消息里，那是跟踪器自己的事。
   custom:
     queue_size: 10
-    target_fps: 300.0
+    target_fps: 50.0
 
   bullet:
     fire_delay: 0.02
